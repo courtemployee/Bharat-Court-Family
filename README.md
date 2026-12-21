@@ -4,15 +4,23 @@
 
 Independent multilingual community platform prototype for judicial employees across India.
 
-## Version 1.0 — local demo
-- 36 Indian states and union territories, district search and office-bearer directory
-- Officer photos, union roles, court designations and terms
-- Local employee profiles, posts, notices, likes and comments
-- 12 interface languages and mobile-responsive design
+## Features in this repository
+- 36 Indian states and union territories; district search and office-bearer directory.
+- Officer photos, union roles, court designations and terms.
+- Local employee profiles, posts, notices, likes and comments.
+- 12 interface languages and mobile-responsive design.
+- Separate Hindi/English account page with Google OAuth, optional email registration, remembered sessions, and private self-reported mobile-number updates.
 
-Open `index.html` in a browser. No build step is required.
+The community demo works with localStorage. It is **not a secure shared employee social network** and must not contain real confidential data. Login is disabled by default until the actual provider and database are configured. Authentication, employee verification, and union-admin authorization are separate concerns. No SMS is required for Google account login; the mobile number is not OTP-verified.
 
-**Important:** This version stores data only in the current browser (localStorage). It does not offer secure authentication, verified identities, remote shared data, real messaging, or administrative access control. Do not enter confidential court documents, government identifiers or private personal data. Only use fictional or consented demonstration records. This is an independent community project, not an official court website.
+## Activate real account sign-in (administrator setup)
+1. Create or open the intended Supabase project. Use the Free plan if it meets the usage limits.
+2. Apply `supabase/private_mobile_profiles.sql` to the project SQL editor. Test RLS with two distinct accounts; each must only see its own mobile number. Do not create a public view of the table.
+3. Enable Google Auth provider in Supabase. Create an OAuth web client in Google Cloud, configure the consent screen, and add the Supabase callback URL supplied by the dashboard. Set the OAuth client ID and secret **only in the Supabase dashboard**, never in GitHub. See [Google sign-in setup](https://supabase.com/docs/guides/auth/social-sign-in/auth-google).
+4. In Supabase Auth URL Configuration, add the exact deployed URL `https://pradeepdixit.github.io/Bharat-Court-Family/login.html` to redirect allowlist and set the appropriate Site URL. Do not use unrestricted wildcard redirect domains.
+5. For manual email sign-up, enable email confirmation and a production SMTP provider. Configure Cloudflare Turnstile for the website origin in Supabase Auth bot protection. Keep CAPTCHA secrets in provider settings. Set emailSignUpEnabled to true only after the email verification and CAPTCHA setup is tested.
+6. Edit `auth-config.js` with the project URL, browser **publishable** key and public Turnstile site key; set enabled=true. No secret keys or passwords in repository.
+7. Verify Google OAuth, email confirmations, sign-out, session restoration, and mobile profile access on desktop and mobile. Pin and bundle the Supabase browser SDK for production; the demo uses a CDN. Test on separate users and keep mobile numbers private.
 
-## Next phase
-Connect a secure backend, verified employee sign-in, role-based district/state/national administration, shared posts and moderated document uploads. Set up authorization and privacy policies before real employees register. User content and state names are not automatically translated.
+## Before onboarding real employees
+Connect secure, server-authorized shared profiles, posts, document storage, moderation, and state/district/national roles. Require separate proof of judicial employment. Never expose mobile numbers or official court records publicly. This is an independent community project, not an official court website.
