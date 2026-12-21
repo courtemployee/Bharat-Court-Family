@@ -19,7 +19,7 @@ service cloud.firestore {
   function mp(uid) {return /databases/$(database)/documents/members/$(uid);}
   function owner() {return signed() && exists(ap(me())) && get(ap(me())).data.level == 'owner';}
   function member() {return signed() && exists(mp(me()));}
-  function delegated() {return member() && exists(ap(me())) && get(mp(me())).data.verified == true && get(ap(me())).data.level in ['state','district'];}
+  function delegated() {return member() && exists(ap(me())) && get(mp(me())).data.verified == true && get(ap(me())).data.level in ['state','district'] && get(mp(me())).data.state == get(ap(me())).data.state && get(mp(me())).data.district == get(ap(me())).data.district;}
   function admin() {return owner() || delegated();}
   function perm(k) {return owner() || (delegated() && get(ap(me())).data[k] == true);}
   function scope(s,d) {return owner() || (delegated() && get(ap(me())).data.state == s && (get(ap(me())).data.level == 'state' || get(ap(me())).data.district == d));}
