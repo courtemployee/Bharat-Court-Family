@@ -1,10 +1,12 @@
-// Public browser configuration. Never put Google client secrets, service_role keys,
-// database passwords or SMTP/SMS credentials here.
+// Public Firebase web configuration only. Never add service-account keys or OAuth secrets.
 window.BCF_AUTH_CONFIG = Object.freeze({
   enabled: false,
-  supabaseUrl: "",
-  supabasePublishableKey: "",
-  turnstileSiteKey: "",
+  googleEnabled: false,
   emailSignUpEnabled: false,
-  smsEnabled: false
+  firebase: {
+    apiKey: "",
+    authDomain: "",
+    projectId: "",
+    appId: ""
+  }
 });
