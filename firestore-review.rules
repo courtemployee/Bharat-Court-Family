@@ -1,0 +1,229 @@
+// BCF REVIEW SANDBOX (bcf-review-sandbox) — NEVER DEPLOY TO bharat-court-family.
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  // private_mobile_profiles: owner-only mobile, timestamp.
+  // members: consented display identity and employment fields, verified controlled by admin.
+  // shared_contacts: explicitly consented mobile, get only; never exposes private mobile collection.
+  // access: owner bootstrapped via Firebase console; delegated level, scope and four permissions.
+  // settings/community: nine Boolean feature switches, owner writes only.
+  // office_bearers: consented directory entry, level, status, term, photo, member link.
+  // entries: kind, author, scope, title, body, category, compressed media or links, time.
+  // entries/{id}/likes/{uid}: server time. replies: author, body, server time.
+  // rooms: exactly two participant UIDs; messages: author, body, server time.
+  // polls: author, title, four options (last two can be empty), counts, createdAt.
+  // polls/{id}/votes/{uid}: one irreversible choice, server time; private ballot.
+  // SANDBOX ONLY: two pre-created Firebase password users; never deploy to production.
+  function signed() {return request.auth != null && request.auth.token.firebase.sign_in_provider == 'password' && ((request.auth.uid == '6opDkwaHTAhgK8QwQ5TxEHS2NGQ2' && request.auth.token.email == 'reviewer@bcf-review.example') || (request.auth.uid == 'Z05wiwjunuSRxMkDEc7XOispRFk1' && request.auth.token.email == 'member@bcf-review.example'));}
+  function owns(uid) {return signed() && request.auth.uid == uid;}
+  function me() {return request.auth.uid;}
+  function ap(uid) {return /databases/$(database)/documents/access/$(uid);}
+  function mp(uid) {return /databases/$(database)/documents/members/$(uid);}
+  function owner() {return signed() && me() == '6opDkwaHTAhgK8QwQ5TxEHS2NGQ2';}
+  function ag(u) {return /databases/$(database)/documents/agreements/$(u);}
+  function sp(u) {return /databases/$(database)/documents/suspensions/$(u);}
+  function dp(u) {return /databases/$(database)/documents/deletion_requests/$(u);}
+  function bp(a,b) {return /databases/$(database)/documents/blocks/$(a)/users/$(b);}
+  function active() {return signed() && exists(ag(me())) && !exists(sp(me())) && !exists(dp(me()));}
+  function blockedPair(a,b) {return exists(bp(a,b)) || exists(bp(b,a));}
+  function member() {return signed() && exists(mp(me()));}
+  function delegated() {return false;}
+  function admin() {return owner() || delegated();}
+  function perm(k) {return owner() || (delegated() && get(ap(me())).data[k] == true);}
+  function scope(s,d) {return owner() || (delegated() && get(ap(me())).data.state == s && (get(ap(me())).data.level == 'state' || get(ap(me())).data.district == d));}
+  function can(k,s,d) {return perm(k) && scope(s,d);}
+  function config() {return /databases/$(database)/documents/settings/community;}
+  function enabled(k) {return signed() && (owner() || !exists(config()) || get(config()).data[k] == true);}
+  function keyset(d,keys) {return d.keys().hasAll(keys) && d.keys().hasOnly(keys);}
+  function str(v,min,max) {return v is string && v.size() >= min && v.size() <= max;}
+  function photo(v) {return str(v,0,70000) && (v == '' || v.matches('^https://[^ ]{1,1000}$') || v.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$'));}
+  function url(v) {return str(v,0,900) && (v == '' || v.matches('^https://[^ ]+$'));}
+  function pdf(v) {return str(v,0,667000) && (v == '' || v.matches('^data:application/pdf;base64,[A-Za-z0-9+/=]+$'));}
+  function date(v) {return str(v,0,10) && (v == '' || v.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'));}
+  function fresh(v) {return v is timestamp && v == request.time;}
+  function uid(v) {return str(v,1,128) && v.matches('^[A-Za-z0-9_-]+$');}
+  function validMobile(d) {return keyset(d,['mobile','updatedAt']) && d.mobile is string && d.mobile.matches('^[0-9]{7,15}$') && fresh(d.updatedAt);}
+  match /private_mobile_profiles/{id} {
+   allow get,delete: if owns(id);
+   allow create,update: if owns(id) && validMobile(request.resource.data);
+  }
+  function validMember(d) {
+   return keyset(d,['name','state','district','tehsil','designation','court','photo','birthday','retirement','verified','createdAt','updatedAt'])
+    && str(d.name,1,100) && str(d.state,0,100) && str(d.district,0,100) && str(d.tehsil,0,120)
+    && str(d.designation,0,120) && str(d.court,0,120) && photo(d.photo)
+    && str(d.birthday,0,5) && (d.birthday == '' || d.birthday.matches('^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'))
+    && date(d.retirement) && d.verified is bool && d.createdAt is timestamp && fresh(d.updatedAt);
+  }
+  match /members/{id} {
+   allow get: if signed();
+   allow list: if signed() && (enabled('members') || enabled('events') || admin());
+   allow create: if owns(id) && active() && validMember(request.resource.data) && request.resource.data.verified == false && fresh(request.resource.data.createdAt);
+   allow update: if owns(id) && active() && validMember(request.resource.data) && request.resource.data.createdAt == resource.data.createdAt && request.resource.data.verified == resource.data.verified;
+  }
+  function validContact(d) {return keyset(d,['mobile','consent','updatedAt']) && d.consent == true && d.mobile is string && d.mobile.matches('^[0-9]{7,15}$') && fresh(d.updatedAt);}
+  match /shared_contacts/{id} {
+   // Separate opt-in document; visibility only with explicit member consent, never list.
+   allow get: if signed() && (owns(id) || resource.data.consent == true);
+   allow create,update: if owns(id) && active() && member() && validContact(request.resource.data);
+   allow delete: if owns(id);
+  }
+  function validAccess(d,id) {
+   return keyset(d,['level','state','district','verify','directory','notices','moderate'])
+     && d.level in ['state','district'] && str(d.state,1,100) && str(d.district,1,100)
+     && d.verify is bool && d.directory is bool && d.notices is bool && d.moderate is bool
+     && exists(mp(id)) && get(mp(id)).data.verified == true && get(mp(id)).data.state == d.state && get(mp(id)).data.district == d.district;
+  }
+  match /access/{id} {
+   allow get: if owns(id) || owner();
+   allow list: if owner();
+   allow create: if false;
+   allow update: if false;
+   allow delete: if owner() && !owns(id) && resource.data.level != 'owner';
+  }
+  function validSettings(d) {
+   return keyset(d,['posts','directory','members','groups','notices','chat','polls','questions','events'])
+    && d.posts is bool && d.directory is bool && d.members is bool && d.groups is bool && d.notices is bool && d.chat is bool && d.polls is bool && d.questions is bool && d.events is bool;
+  }
+  match /settings/community {
+   allow get: if signed();
+   allow create,update: if owner() && validSettings(request.resource.data);
+  }
+  function validOfficer(d) {
+   return keyset(d,['name','unionRole','designation','state','district','tehsil','level','start','end','status','memberUid','photo','consent','createdAt','updatedAt'])
+    && str(d.name,1,100) && str(d.unionRole,1,100) && str(d.designation,1,120) && str(d.state,1,100) && str(d.district,1,100) && str(d.tehsil,0,120)
+    && d.level in ['district','state','national'] && d.status in ['current','former'] && date(d.start) && date(d.end) && (d.start == '' || d.end == '' || d.start <= d.end)
+    && (d.memberUid == '' || (uid(d.memberUid) && exists(mp(d.memberUid)))) && photo(d.photo) && d.consent == true && d.createdAt is timestamp && fresh(d.updatedAt);
+  }
+  function officerScope(d) {return can('directory',d.state,d.district) && (owner() || d.level == 'district' || (delegated() && get(ap(me())).data.level == 'state' && d.level == 'state'));}
+  match /office_bearers/{id} {
+   allow read: if enabled('directory');
+   allow create: if active() && enabled('directory') && validOfficer(request.resource.data) && officerScope(request.resource.data) && fresh(request.resource.data.createdAt);
+   allow update: if active() && enabled('directory') && validOfficer(request.resource.data) && officerScope(resource.data) && officerScope(request.resource.data) && request.resource.data.createdAt == resource.data.createdAt;
+   allow delete: if enabled('directory') && officerScope(resource.data);
+  }
+  function entryEnabled(k) {return (k == 'post' && enabled('posts')) || (k == 'group' && enabled('groups')) || (k == 'notice' && enabled('notices')) || (k == 'event' && enabled('events')) || (k == 'question' && enabled('questions'));}
+  function validEntry(d) {
+   return keyset(d,['kind','author','state','district','title','body','category','photo','pdf','url','createdAt'])
+    && d.kind in ['post','group','notice','event','question'] && uid(d.author) && str(d.state,0,100) && str(d.district,0,100) && (d.kind in ['post','question'] || (d.state.size()>0 && d.district.size()>0))
+    && str(d.title,0,180) && (d.kind in ['post','group'] || d.title.size() > 0) && str(d.body,1,4000)
+    && ((d.kind == 'notice' && d.category in ['transfer','promotion','circular','general']) || (d.kind == 'event' && d.category in ['election','union','birthday','retirement']) || (d.kind in ['post','group','question'] && d.category == ''))
+    && photo(d.photo) && pdf(d.pdf) && url(d.url) && (d.kind != 'question' || (d.photo == '' && d.pdf == '' && d.url == '')) && fresh(d.createdAt);
+  }
+  function ep(id) {return /databases/$(database)/documents/entries/$(id);}
+  function parentEntry(id) {return exists(ep(id)) && entryEnabled(get(ep(id)).data.kind);}
+  function validMessage(d,n) {return keyset(d,['author','body','createdAt']) && uid(d.author) && d.author == me() && str(d.body,1,n) && fresh(d.createdAt);}
+  match /entries/{id} {
+   allow read: if entryEnabled(resource.data.kind);
+   allow create: if active() && member() && validEntry(request.resource.data) && request.resource.data.author == me() && entryEnabled(request.resource.data.kind) &&
+    ((request.resource.data.kind in ['notice','event'] && can('notices',request.resource.data.state,request.resource.data.district)) ||
+    (request.resource.data.kind == 'group') ||
+    (request.resource.data.kind in ['post','question'] && get(mp(me())).data.state == request.resource.data.state && get(mp(me())).data.district == request.resource.data.district));
+   allow delete: if entryEnabled(resource.data.kind) && (owns(resource.data.author) || can('moderate',resource.data.state,resource.data.district));
+   match /likes/{id2} {
+    allow read: if signed() && parentEntry(id);
+    allow create: if active() && owns(id2) && member() && parentEntry(id) && keyset(request.resource.data,['createdAt']) && fresh(request.resource.data.createdAt);
+    allow delete: if owns(id2) && parentEntry(id);
+   }
+   match /replies/{rid} {
+    allow read: if signed() && parentEntry(id);
+    allow create: if active() && member() && parentEntry(id) && validMessage(request.resource.data,2000);
+    allow delete: if signed() && parentEntry(id) && (owns(resource.data.author) || can('moderate',get(ep(id)).data.state,get(ep(id)).data.district));
+   }
+  }
+  function validRoom(d) {return keyset(d,['participants','createdAt']) && d.participants is list && d.participants.size() == 2 && uid(d.participants[0]) && uid(d.participants[1]) && d.participants[0] != d.participants[1] && me() in d.participants && exists(mp(d.participants[0])) && exists(mp(d.participants[1])) && !blockedPair(d.participants[0],d.participants[1]) && fresh(d.createdAt);}
+  function rp(id) {return /databases/$(database)/documents/rooms/$(id);}
+  function participant(id) {return enabled('chat') && exists(rp(id)) && me() in get(rp(id)).data.participants;}
+  match /rooms/{id} {
+   allow read: if enabled('chat') && me() in resource.data.participants;
+   allow create: if active() && enabled('chat') && member() && validRoom(request.resource.data);
+   match /messages/{mid} {
+    allow read: if participant(id) && !blockedPair(get(rp(id)).data.participants[0],get(rp(id)).data.participants[1]);
+    allow create: if active() && member() && participant(id) && !blockedPair(get(rp(id)).data.participants[0],get(rp(id)).data.participants[1]) && validMessage(request.resource.data,2000);
+   }
+  }
+  function validPoll(d) {
+   return keyset(d,['title','options','counts','author','createdAt']) && str(d.title,1,180) && uid(d.author) && d.createdAt is timestamp
+    && d.options is list && d.options.size()==4 && str(d.options[0],1,100) && str(d.options[1],1,100) && str(d.options[2],0,100) && str(d.options[3],0,100)
+    && d.options[0] != d.options[1] && (d.options[2] == '' || (d.options[2] != d.options[0] && d.options[2] != d.options[1])) && (d.options[3] == '' || (d.options[3] != d.options[0] && d.options[3] != d.options[1] && d.options[3] != d.options[2]))
+    && d.counts is list && d.counts.size()==4 && d.counts[0] is int && d.counts[1] is int && d.counts[2] is int && d.counts[3] is int
+    && d.counts[0]>=0 && d.counts[1]>=0 && d.counts[2]>=0 && d.counts[3]>=0 && d.counts[0]<=1000000 && d.counts[1]<=1000000 && d.counts[2]<=1000000 && d.counts[3]<=1000000;
+  }
+  function pp(id) {return /databases/$(database)/documents/polls/$(id);}
+  function vp(id,u) {return /databases/$(database)/documents/polls/$(id)/votes/$(u);}
+  function validVote(d,p) {return keyset(d,['choice','createdAt']) && d.choice is int && d.choice>=0 && d.choice<4 && p.options[d.choice]!='' && fresh(d.createdAt);}
+  function voteDelta(before,after,c) {
+   return after.counts[0]==before.counts[0]+(c==0?1:0) &&
+    after.counts[1]==before.counts[1]+(c==1?1:0) &&
+    after.counts[2]==before.counts[2]+(c==2?1:0) &&
+    after.counts[3]==before.counts[3]+(c==3?1:0);
+  }
+  match /polls/{id} {
+   allow read: if enabled('polls');
+   allow create: if active() && enabled('polls') && member() && validPoll(request.resource.data) && request.resource.data.author == me() && fresh(request.resource.data.createdAt) && request.resource.data.counts == [0,0,0,0];
+   allow update: if active() && enabled('polls') && member() && validPoll(request.resource.data) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['counts'])
+    && !exists(vp(id,me())) && validVote(getAfter(vp(id,me())).data,resource.data) && voteDelta(resource.data,request.resource.data,getAfter(vp(id,me())).data.choice);
+   allow delete: if owner() || owns(resource.data.author);
+   match /votes/{voter} {
+    allow get: if enabled('polls') && owns(voter) && exists(pp(id));
+    allow create: if active() && enabled('polls') && owns(voter) && member() && exists(pp(id)) && validVote(request.resource.data,get(pp(id)).data) &&
+     voteDelta(get(pp(id)).data,getAfter(pp(id)).data,request.resource.data.choice);
+   }
+  }
+  // Community safety: owner-only moderation; private reports and deletion requests.
+  match /agreements/{u} {
+   allow get: if owns(u);
+   allow create: if owns(u) && keyset(request.resource.data,['version','acceptedAt']) && request.resource.data.version == 1 && fresh(request.resource.data.acceptedAt);
+  }
+  match /blocks/{u}/users/{v} {
+   allow read,delete: if owns(u);
+   allow create: if owns(u) && uid(v) && u != v && exists(mp(v)) && keyset(request.resource.data,['createdAt']) && fresh(request.resource.data.createdAt);
+  }
+  match /suspensions/{u} {
+   allow get: if owns(u) || owner();
+   allow list: if owner();
+   allow create: if owner() && u != me() && uid(u) && keyset(request.resource.data,['createdAt']) && fresh(request.resource.data.createdAt);
+   allow delete: if owner() && u != me();
+  }
+  match /deletion_requests/{u} {
+   // Reviewer can clear their own simulated deletion request so reusable review access remains functional.
+   allow delete: if owns(u);
+   allow get: if owns(u) || owner();
+   allow list: if owner();
+   allow create: if owns(u) && keyset(request.resource.data,['status','createdAt','updatedAt']) && request.resource.data.status == 'pending' && fresh(request.resource.data.createdAt) && fresh(request.resource.data.updatedAt);
+   allow update: if owner() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updatedAt']) && fresh(request.resource.data.updatedAt) &&
+    ((resource.data.status == 'pending' && request.resource.data.status == 'processing') || (resource.data.status == 'processing' && request.resource.data.status == 'completed'));
+  }
+  function reportSource(d) {
+   return (d.type == 'support' && d.target == me() && d.reportedUid == '' && d.parent == '' && d.evidence == '') ||
+    (d.type == 'member' && d.target == d.reportedUid && d.parent == '' && d.evidence == '' && exists(mp(d.target))) ||
+    (d.type == 'entry' && d.parent == '' && d.evidence == '' && exists(ep(d.target)) && get(ep(d.target)).data.author == d.reportedUid) ||
+    (d.type == 'poll' && d.parent == '' && d.evidence == '' && exists(pp(d.target)) && get(pp(d.target)).data.author == d.reportedUid) ||
+    (d.type == 'officer' && d.parent == '' && d.evidence == '' && get(/databases/$(database)/documents/office_bearers/$(d.target)).data.memberUid == d.reportedUid) ||
+    (d.type == 'reply' && uid(d.parent) && d.evidence == '' && get(/databases/$(database)/documents/entries/$(d.parent)/replies/$(d.target)).data.author == d.reportedUid) ||
+    (d.type == 'message' && uid(d.parent) && participant(d.parent) && !blockedPair(get(rp(d.parent)).data.participants[0],get(rp(d.parent)).data.participants[1]) &&
+     get(/databases/$(database)/documents/rooms/$(d.parent)/messages/$(d.target)).data.author == d.reportedUid &&
+     get(/databases/$(database)/documents/rooms/$(d.parent)/messages/$(d.target)).data.body == d.evidence);
+  }
+  match /reports/{id} {
+   allow get: if owner() || (signed() && resource.data.reporter == me());
+   allow list: if owner();
+   allow create: if signed() && keyset(request.resource.data,['reporter','type','target','parent','reportedUid','reason','detail','evidence','status','createdAt','updatedAt']) &&
+    request.resource.data.reporter == me() && uid(request.resource.data.target) && str(request.resource.data.parent,0,128) &&
+    (request.resource.data.reportedUid == '' || uid(request.resource.data.reportedUid)) &&
+    request.resource.data.reason in ['spam','harassment','hate','sexual','privacy','impersonation','other'] &&
+    str(request.resource.data.detail,0,500) && str(request.resource.data.evidence,0,2000) && request.resource.data.status == 'open' &&
+    fresh(request.resource.data.createdAt) && fresh(request.resource.data.updatedAt) && reportSource(request.resource.data);
+   allow update: if owner() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updatedAt']) &&
+    request.resource.data.status in ['reviewed','dismissed'] && fresh(request.resource.data.updatedAt);
+  }
+  match /announcements/{id} {
+   allow read: if active();
+   allow create: if owner() && active() && keyset(request.resource.data,['author','title','body','createdAt']) && request.resource.data.author == me() && str(request.resource.data.title,1,140) && str(request.resource.data.body,1,3000) && fresh(request.resource.data.createdAt);
+   allow delete: if owner();
+  }
+  match /{doc=**} {allow read,write: if false;}
+ }
+}
+
+
+
