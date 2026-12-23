@@ -18,8 +18,14 @@ service cloud.firestore {
   function ap(uid) {return /databases/$(database)/documents/access/$(uid);}
   function mp(uid) {return /databases/$(database)/documents/members/$(uid);}
   function owner() {return signed() && exists(ap(me())) && get(ap(me())).data.level == 'owner';}
+  function ag(u) {return /databases/$(database)/documents/agreements/$(u);}
+  function sp(u) {return /databases/$(database)/documents/suspensions/$(u);}
+  function dp(u) {return /databases/$(database)/documents/deletion_requests/$(u);}
+  function bp(a,b) {return /databases/$(database)/documents/blocks/$(a)/users/$(b);}
+  function active() {return signed() && exists(ag(me())) && !exists(sp(me())) && !exists(dp(me()));}
+  function blockedPair(a,b) {return exists(bp(a,b)) || exists(bp(b,a));}
   function member() {return signed() && exists(mp(me()));}
-  function delegated() {return member() && exists(ap(me())) && get(mp(me())).data.verified == true && get(ap(me())).data.level in ['state','district'] && get(mp(me())).data.state == get(ap(me())).data.state && get(mp(me())).data.district == get(ap(me())).data.district;}
+  function delegated() {return active() && member() && exists(ap(me())) && get(mp(me())).data.verified == true && get(ap(me())).data.level in ['state','district'] && get(mp(me())).data.state == get(ap(me())).data.state && get(mp(me())).data.district == get(ap(me())).data.district;}
   function admin() {return owner() || delegated();}
   function perm(k) {return owner() || (delegated() && get(ap(me())).data[k] == true);}
   function scope(s,d) {return owner() || (delegated() && get(ap(me())).data.state == s && (get(ap(me())).data.level == 'state' || get(ap(me())).data.district == d));}
@@ -49,9 +55,9 @@ service cloud.firestore {
   match /members/{id} {
    allow get: if signed();
    allow list: if signed() && (enabled('members') || enabled('events') || admin());
-   allow create: if owns(id) && validMember(request.resource.data) && request.resource.data.verified == false && fresh(request.resource.data.createdAt);
+   allow create: if owns(id) && active() && validMember(request.resource.data) && request.resource.data.verified == false && fresh(request.resource.data.createdAt);
    allow update: if validMember(request.resource.data) && request.resource.data.createdAt == resource.data.createdAt &&
-    ((owns(id) && request.resource.data.verified == resource.data.verified &&
+    ((owns(id) && active() && request.resource.data.verified == resource.data.verified &&
       (!resource.data.verified || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['name','state','district','designation','court','tehsil'])))
     || (!owns(id) && can('verify',resource.data.state,resource.data.district) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['verified','updatedAt'])));
   }
@@ -59,7 +65,7 @@ service cloud.firestore {
   match /shared_contacts/{id} {
    // Separate opt-in document; visibility only with explicit member consent, never list.
    allow get: if signed() && (owns(id) || resource.data.consent == true);
-   allow create,update: if owns(id) && member() && validContact(request.resource.data);
+   allow create,update: if owns(id) && active() && member() && validContact(request.resource.data);
    allow delete: if owns(id);
   }
   function validAccess(d,id) {
@@ -92,8 +98,8 @@ service cloud.firestore {
   function officerScope(d) {return can('directory',d.state,d.district) && (owner() || d.level == 'district' || (delegated() && get(ap(me())).data.level == 'state' && d.level == 'state'));}
   match /office_bearers/{id} {
    allow read: if enabled('directory');
-   allow create: if enabled('directory') && validOfficer(request.resource.data) && officerScope(request.resource.data) && fresh(request.resource.data.createdAt);
-   allow update: if enabled('directory') && validOfficer(request.resource.data) && officerScope(resource.data) && officerScope(request.resource.data) && request.resource.data.createdAt == resource.data.createdAt;
+   allow create: if active() && enabled('directory') && validOfficer(request.resource.data) && officerScope(request.resource.data) && fresh(request.resource.data.createdAt);
+   allow update: if active() && enabled('directory') && validOfficer(request.resource.data) && officerScope(resource.data) && officerScope(request.resource.data) && request.resource.data.createdAt == resource.data.createdAt;
    allow delete: if enabled('directory') && officerScope(resource.data);
   }
   function entryEnabled(k) {return (k == 'post' && enabled('posts')) || (k == 'group' && enabled('groups')) || (k == 'notice' && enabled('notices')) || (k == 'event' && enabled('events')) || (k == 'question' && enabled('questions'));}
@@ -109,31 +115,31 @@ service cloud.firestore {
   function validMessage(d,n) {return keyset(d,['author','body','createdAt']) && uid(d.author) && d.author == me() && str(d.body,1,n) && fresh(d.createdAt);}
   match /entries/{id} {
    allow read: if entryEnabled(resource.data.kind);
-   allow create: if member() && validEntry(request.resource.data) && request.resource.data.author == me() && entryEnabled(request.resource.data.kind) &&
+   allow create: if active() && member() && validEntry(request.resource.data) && request.resource.data.author == me() && entryEnabled(request.resource.data.kind) &&
     ((request.resource.data.kind in ['notice','event'] && can('notices',request.resource.data.state,request.resource.data.district)) ||
     (request.resource.data.kind == 'group') ||
     (request.resource.data.kind in ['post','question'] && get(mp(me())).data.state == request.resource.data.state && get(mp(me())).data.district == request.resource.data.district));
    allow delete: if entryEnabled(resource.data.kind) && (owns(resource.data.author) || can('moderate',resource.data.state,resource.data.district));
    match /likes/{id2} {
     allow read: if signed() && parentEntry(id);
-    allow create: if owns(id2) && member() && parentEntry(id) && keyset(request.resource.data,['createdAt']) && fresh(request.resource.data.createdAt);
+    allow create: if active() && owns(id2) && member() && parentEntry(id) && keyset(request.resource.data,['createdAt']) && fresh(request.resource.data.createdAt);
     allow delete: if owns(id2) && parentEntry(id);
    }
    match /replies/{rid} {
     allow read: if signed() && parentEntry(id);
-    allow create: if member() && parentEntry(id) && validMessage(request.resource.data,2000);
+    allow create: if active() && member() && parentEntry(id) && validMessage(request.resource.data,2000);
     allow delete: if signed() && parentEntry(id) && (owns(resource.data.author) || can('moderate',get(ep(id)).data.state,get(ep(id)).data.district));
    }
   }
-  function validRoom(d) {return keyset(d,['participants','createdAt']) && d.participants is list && d.participants.size() == 2 && uid(d.participants[0]) && uid(d.participants[1]) && d.participants[0] != d.participants[1] && me() in d.participants && exists(mp(d.participants[0])) && exists(mp(d.participants[1])) && fresh(d.createdAt);}
+  function validRoom(d) {return keyset(d,['participants','createdAt']) && d.participants is list && d.participants.size() == 2 && uid(d.participants[0]) && uid(d.participants[1]) && d.participants[0] != d.participants[1] && me() in d.participants && exists(mp(d.participants[0])) && exists(mp(d.participants[1])) && !blockedPair(d.participants[0],d.participants[1]) && fresh(d.createdAt);}
   function rp(id) {return /databases/$(database)/documents/rooms/$(id);}
   function participant(id) {return enabled('chat') && exists(rp(id)) && me() in get(rp(id)).data.participants;}
   match /rooms/{id} {
    allow read: if enabled('chat') && me() in resource.data.participants;
-   allow create: if enabled('chat') && member() && validRoom(request.resource.data);
+   allow create: if active() && enabled('chat') && member() && validRoom(request.resource.data);
    match /messages/{mid} {
-    allow read: if participant(id);
-    allow create: if member() && participant(id) && validMessage(request.resource.data,2000);
+    allow read: if participant(id) && !blockedPair(get(rp(id)).data.participants[0],get(rp(id)).data.participants[1]);
+    allow create: if active() && member() && participant(id) && !blockedPair(get(rp(id)).data.participants[0],get(rp(id)).data.participants[1]) && validMessage(request.resource.data,2000);
    }
   }
   function validPoll(d) {
@@ -154,15 +160,62 @@ service cloud.firestore {
   }
   match /polls/{id} {
    allow read: if enabled('polls');
-   allow create: if enabled('polls') && member() && validPoll(request.resource.data) && request.resource.data.author == me() && fresh(request.resource.data.createdAt) && request.resource.data.counts == [0,0,0,0];
-   allow update: if enabled('polls') && member() && validPoll(request.resource.data) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['counts'])
+   allow create: if active() && enabled('polls') && member() && validPoll(request.resource.data) && request.resource.data.author == me() && fresh(request.resource.data.createdAt) && request.resource.data.counts == [0,0,0,0];
+   allow update: if active() && enabled('polls') && member() && validPoll(request.resource.data) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['counts'])
     && !exists(vp(id,me())) && validVote(getAfter(vp(id,me())).data,resource.data) && voteDelta(resource.data,request.resource.data,getAfter(vp(id,me())).data.choice);
+   allow delete: if owner() || owns(resource.data.author);
    match /votes/{voter} {
     allow get: if enabled('polls') && owns(voter) && exists(pp(id));
-    allow create: if enabled('polls') && owns(voter) && member() && exists(pp(id)) && validVote(request.resource.data,get(pp(id)).data) &&
+    allow create: if active() && enabled('polls') && owns(voter) && member() && exists(pp(id)) && validVote(request.resource.data,get(pp(id)).data) &&
      voteDelta(get(pp(id)).data,getAfter(pp(id)).data,request.resource.data.choice);
    }
+  }
+  // Community safety: owner-only moderation; private reports and deletion requests.
+  match /agreements/{u} {
+   allow get: if owns(u);
+   allow create: if owns(u) && keyset(request.resource.data,['version','acceptedAt']) && request.resource.data.version == 1 && fresh(request.resource.data.acceptedAt);
+  }
+  match /blocks/{u}/users/{v} {
+   allow read,delete: if owns(u);
+   allow create: if owns(u) && uid(v) && u != v && exists(mp(v)) && keyset(request.resource.data,['createdAt']) && fresh(request.resource.data.createdAt);
+  }
+  match /suspensions/{u} {
+   allow get: if owns(u) || owner();
+   allow list: if owner();
+   allow create: if owner() && u != me() && uid(u) && keyset(request.resource.data,['createdAt']) && fresh(request.resource.data.createdAt);
+   allow delete: if owner() && u != me();
+  }
+  match /deletion_requests/{u} {
+   allow get: if (request.auth != null && me() == u) || owner();
+   allow list: if owner();
+   allow create: if request.auth != null && me() == u && keyset(request.resource.data,['status','createdAt','updatedAt']) && request.resource.data.status == 'pending' && fresh(request.resource.data.createdAt) && fresh(request.resource.data.updatedAt);
+   allow update: if owner() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updatedAt']) && fresh(request.resource.data.updatedAt) &&
+    ((resource.data.status == 'pending' && request.resource.data.status == 'processing') || (resource.data.status == 'processing' && request.resource.data.status == 'completed'));
+  }
+  function reportSource(d) {
+   return (d.type == 'support' && d.target == me() && d.reportedUid == '' && d.parent == '' && d.evidence == '') ||
+    (d.type == 'member' && d.target == d.reportedUid && d.parent == '' && d.evidence == '' && exists(mp(d.target))) ||
+    (d.type == 'entry' && d.parent == '' && d.evidence == '' && exists(ep(d.target)) && get(ep(d.target)).data.author == d.reportedUid) ||
+    (d.type == 'poll' && d.parent == '' && d.evidence == '' && exists(pp(d.target)) && get(pp(d.target)).data.author == d.reportedUid) ||
+    (d.type == 'officer' && d.parent == '' && d.evidence == '' && get(/databases/$(database)/documents/office_bearers/$(d.target)).data.memberUid == d.reportedUid) ||
+    (d.type == 'reply' && uid(d.parent) && d.evidence == '' && get(/databases/$(database)/documents/entries/$(d.parent)/replies/$(d.target)).data.author == d.reportedUid) ||
+    (d.type == 'message' && uid(d.parent) && participant(d.parent) && !blockedPair(get(rp(d.parent)).data.participants[0],get(rp(d.parent)).data.participants[1]) &&
+     get(/databases/$(database)/documents/rooms/$(d.parent)/messages/$(d.target)).data.author == d.reportedUid &&
+     get(/databases/$(database)/documents/rooms/$(d.parent)/messages/$(d.target)).data.body == d.evidence);
+  }
+  match /reports/{id} {
+   allow get: if owner() || (signed() && resource.data.reporter == me());
+   allow list: if owner();
+   allow create: if signed() && keyset(request.resource.data,['reporter','type','target','parent','reportedUid','reason','detail','evidence','status','createdAt','updatedAt']) &&
+    request.resource.data.reporter == me() && uid(request.resource.data.target) && str(request.resource.data.parent,0,128) &&
+    (request.resource.data.reportedUid == '' || uid(request.resource.data.reportedUid)) &&
+    request.resource.data.reason in ['spam','harassment','hate','sexual','privacy','impersonation','other'] &&
+    str(request.resource.data.detail,0,500) && str(request.resource.data.evidence,0,2000) && request.resource.data.status == 'open' &&
+    fresh(request.resource.data.createdAt) && fresh(request.resource.data.updatedAt) && reportSource(request.resource.data);
+   allow update: if owner() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updatedAt']) &&
+    request.resource.data.status in ['reviewed','dismissed'] && fresh(request.resource.data.updatedAt);
   }
   match /{doc=**} {allow read,write: if false;}
  }
 }
+
