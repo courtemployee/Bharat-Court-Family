@@ -45,6 +45,16 @@ service cloud.firestore {
    allow get,delete: if owns(id);
    allow create,update: if owns(id) && validMobile(request.resource.data);
   }
+  // Full date of birth and explicit profile consent: private to the account owner.
+  function validPrivateProfile(d) {
+   return keyset(d,['birthDate','profileConsent','updatedAt'])
+    && (d.birthDate == null || (d.birthDate is timestamp && d.birthDate >= timestamp.date(1900,1,1) && d.birthDate <= request.time))
+    && d.profileConsent == true && fresh(d.updatedAt);
+  }
+  match /private_profile_details/{id} {
+   allow get,delete: if owns(id);
+   allow create,update: if owns(id) && active() && member() && validPrivateProfile(request.resource.data);
+  }
   function validMember(d) {
    return keyset(d,['name','state','district','tehsil','designation','court','photo','birthday','retirement','verified','createdAt','updatedAt'])
     && str(d.name,1,100) && str(d.state,0,100) && str(d.district,0,100) && str(d.tehsil,0,120)
