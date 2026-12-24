@@ -69,6 +69,8 @@ service cloud.firestore {
    allow list: if signed() && (enabled('members') || enabled('events') || admin());
    allow create: if owns(id) && active() && validMember(request.resource.data) && request.resource.data.verified == false && fresh(request.resource.data.createdAt);
    allow update: if owns(id) && active() && validMember(request.resource.data) && request.resource.data.createdAt == resource.data.createdAt && request.resource.data.verified == resource.data.verified;
+   // Owner can correct only member-shared employment fields; no identity or private data changes.
+   allow update: if owner() && active() && validMember(request.resource.data) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['state','district','tehsil','designation','court','updatedAt']);
   }
   function validContact(d) {return keyset(d,['mobile','consent','updatedAt']) && d.consent == true && d.mobile is string && d.mobile.matches('^[0-9]{7,15}$') && fresh(d.updatedAt);}
   match /shared_contacts/{id} {
@@ -143,12 +145,25 @@ service cloud.firestore {
   function validRoom(d) {return keyset(d,['participants','createdAt']) && d.participants is list && d.participants.size() == 2 && uid(d.participants[0]) && uid(d.participants[1]) && d.participants[0] != d.participants[1] && me() in d.participants && exists(mp(d.participants[0])) && exists(mp(d.participants[1])) && !blockedPair(d.participants[0],d.participants[1]) && fresh(d.createdAt);}
   function rp(id) {return /databases/$(database)/documents/rooms/$(id);}
   function participant(id) {return enabled('chat') && exists(rp(id)) && me() in get(rp(id)).data.participants;}
+  // Report evidence is voluntarily shared by a participant and validated at creation.
+  function reportedMessageRemoval(id,mid,d) {
+   let report = get(/databases/$(database)/documents/reports/$(d.moderationReportId)).data;
+   return keyset(d,['author','body','createdAt','moderationReportId','moderatedAt'])
+    && !resource.data.keys().hasAny(['moderationReportId','moderatedAt'])
+    && d.moderationReportId is string && d.moderationReportId.matches('^[A-Za-z0-9]{20}$')
+    && d.diff(resource.data).affectedKeys().hasOnly(['body','moderationReportId','moderatedAt'])
+    && d.body == '[Removed by administrator]' && fresh(d.moderatedAt)
+    && report.type == 'message' && report.parent == id && report.target == mid
+    && report.reportedUid == resource.data.author && report.evidence == resource.data.body
+    && report.status in ['open','reviewed'] && report.reporter in get(rp(id)).data.participants;
+  }
   match /rooms/{id} {
    allow read: if enabled('chat') && me() in resource.data.participants;
    allow create: if active() && enabled('chat') && member() && validRoom(request.resource.data);
    match /messages/{mid} {
     allow read: if participant(id) && !blockedPair(get(rp(id)).data.participants[0],get(rp(id)).data.participants[1]);
     allow create: if active() && member() && participant(id) && !blockedPair(get(rp(id)).data.participants[0],get(rp(id)).data.participants[1]) && validMessage(request.resource.data,2000);
+    allow update: if owner() && active() && reportedMessageRemoval(id,mid,request.resource.data);
    }
   }
   function validPoll(d) {
