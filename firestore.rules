@@ -122,12 +122,19 @@ service cloud.firestore {
   function ep(id) {return /databases/$(database)/documents/entries/$(id);}
   function parentEntry(id) {return exists(ep(id)) && entryEnabled(get(ep(id)).data.kind);}
   function validMessage(d,n) {return keyset(d,['author','body','createdAt']) && uid(d.author) && d.author == me() && str(d.body,1,n) && fresh(d.createdAt);}
+  function ownerEdit(d,fields) {
+   return owner() && active() && d.editedByAdmin == true && fresh(d.editedAt)
+    && d.diff(resource.data).affectedKeys().hasOnly(fields);
+  }
   match /entries/{id} {
    allow read: if entryEnabled(resource.data.kind);
    allow create: if active() && member() && validEntry(request.resource.data) && request.resource.data.author == me() && entryEnabled(request.resource.data.kind) &&
     ((request.resource.data.kind in ['notice','event'] && can('notices',request.resource.data.state,request.resource.data.district)) ||
     (request.resource.data.kind == 'group') ||
     (request.resource.data.kind in ['post','question'] && get(mp(me())).data.state == request.resource.data.state && get(mp(me())).data.district == request.resource.data.district));
+   allow update: if ownerEdit(request.resource.data,['title','body','editedByAdmin','editedAt'])
+    && str(request.resource.data.title,0,180) && (resource.data.kind in ['post','group'] || request.resource.data.title.size()>0)
+    && str(request.resource.data.body,1,4000);
    allow delete: if entryEnabled(resource.data.kind) && (owns(resource.data.author) || can('moderate',resource.data.state,resource.data.district));
    match /likes/{id2} {
     allow read: if signed() && parentEntry(id);
@@ -137,6 +144,7 @@ service cloud.firestore {
    match /replies/{rid} {
     allow read: if signed() && parentEntry(id);
     allow create: if active() && member() && parentEntry(id) && validMessage(request.resource.data,2000);
+    allow update: if parentEntry(id) && ownerEdit(request.resource.data,['body','editedByAdmin','editedAt']) && str(request.resource.data.body,1,2000);
     allow delete: if signed() && parentEntry(id) && (owns(resource.data.author) || can('moderate',get(ep(id)).data.state,get(ep(id)).data.district));
    }
   }
@@ -165,7 +173,7 @@ service cloud.firestore {
    }
   }
   function validPoll(d) {
-   return keyset(d,['title','options','counts','author','createdAt']) && str(d.title,1,180) && uid(d.author) && d.createdAt is timestamp
+   return (keyset(d,['title','options','counts','author','createdAt']) || (keyset(d,['title','options','counts','author','createdAt','editedByAdmin','editedAt']) && d.editedByAdmin == true && d.editedAt is timestamp)) && str(d.title,1,180) && uid(d.author) && d.createdAt is timestamp
     && d.options is list && d.options.size()==4 && str(d.options[0],1,100) && str(d.options[1],1,100) && str(d.options[2],0,100) && str(d.options[3],0,100)
     && d.options[0] != d.options[1] && (d.options[2] == '' || (d.options[2] != d.options[0] && d.options[2] != d.options[1])) && (d.options[3] == '' || (d.options[3] != d.options[0] && d.options[3] != d.options[1] && d.options[3] != d.options[2]))
     && d.counts is list && d.counts.size()==4 && d.counts[0] is int && d.counts[1] is int && d.counts[2] is int && d.counts[3] is int
@@ -182,9 +190,10 @@ service cloud.firestore {
   }
   match /polls/{id} {
    allow read: if enabled('polls');
-   allow create: if active() && enabled('polls') && member() && validPoll(request.resource.data) && request.resource.data.author == me() && fresh(request.resource.data.createdAt) && request.resource.data.counts == [0,0,0,0];
+   allow create: if active() && enabled('polls') && member() && keyset(request.resource.data,['title','options','counts','author','createdAt']) && validPoll(request.resource.data) && request.resource.data.author == me() && fresh(request.resource.data.createdAt) && request.resource.data.counts == [0,0,0,0];
    allow update: if active() && enabled('polls') && member() && validPoll(request.resource.data) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['counts'])
     && !exists(vp(id,me())) && validVote(getAfter(vp(id,me())).data,resource.data) && voteDelta(resource.data,request.resource.data,getAfter(vp(id,me())).data.choice);
+   allow update: if ownerEdit(request.resource.data,['title','options','editedByAdmin','editedAt']) && resource.data.counts == [0,0,0,0] && validPoll(request.resource.data);
    allow delete: if owner() || owns(resource.data.author);
    match /votes/{voter} {
     allow get: if enabled('polls') && owns(voter) && exists(pp(id));
@@ -240,6 +249,7 @@ service cloud.firestore {
   match /announcements/{id} {
    allow read: if active();
    allow create: if owner() && active() && keyset(request.resource.data,['author','title','body','createdAt']) && request.resource.data.author == me() && str(request.resource.data.title,1,140) && str(request.resource.data.body,1,3000) && fresh(request.resource.data.createdAt);
+   allow update: if ownerEdit(request.resource.data,['title','body','editedByAdmin','editedAt']) && str(request.resource.data.title,1,140) && str(request.resource.data.body,1,3000);
    allow delete: if owner();
   }
   match /{doc=**} {allow read,write: if false;}
